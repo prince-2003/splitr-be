@@ -4,6 +4,8 @@ import * as wsMod from '@/ws/deviceAuthWs';
 import {
   addExpenseToGroup,
   computeKittyPoolPaise,
+  confirmExpense,
+  rejectExpense,
   updateExpenseInGroup,
 } from '@/services/expenses';
 import { InMemoryMongoStore } from './helpers/inMemoryDb';
@@ -35,7 +37,7 @@ function setup(t: any, kitty: { kittyEnabled?: boolean; kittyHolder?: 'alice' | 
   });
   const add = (actor: string, data: Record<string, any>) =>
     addExpenseToGroup(groupId, { description: 'k', ...data } as any, { personId: actor });
-  const topup = (actor: string, amount: number, extra: Record<string, any> = {}) =>
+  const recordTopup = (actor: string, amount: number, extra: Record<string, any> = {}) =>
     add(actor, {
       amount,
       paid_by: actor,
@@ -43,9 +45,16 @@ function setup(t: any, kitty: { kittyEnabled?: boolean; kittyHolder?: 'alice' | 
       split_details: [{ id: alice, share: amount }],
       ...extra,
     });
+  /** A top-up the holder (Alice) has received and confirmed. */
+  const topup = async (actor: string, amount: number, extra: Record<string, any> = {}) => {
+    const made = await recordTopup(actor, amount, extra);
+    if (made.status !== 'pending') return made;
+    await confirmExpense(groupId, String(made._id), alice);
+    return db.collections.expenses.find((e) => String(e._id) === String(made._id)) as any;
+  };
   const balanceOf = (personId: string) =>
     db.collections.balances.find((b) => String(b.person) === personId)?.amountPaise ?? 0;
-  return { db, groupId, alice, bob, carol, add, topup, balanceOf };
+  return { db, groupId, alice, bob, carol, add, topup, recordTopup, balanceOf };
 }
 
 describe('server-enforced trip kitty rules', () => {
@@ -158,6 +167,55 @@ describe('server-enforced trip kitty rules', () => {
         }),
       /Only the kitty holder can refund/
     );
+  });
+
+  it('a top-up counts only after the holder confirms receiving it', async (t) => {
+    const k = setup(t);
+    const made = await k.recordTopup(k.bob, 5000);
+    assert.equal(made.status, 'pending');
+    assert.deepEqual(made.pendingPayerIds?.map(String), [k.alice]);
+    assert.equal(computeKittyPoolPaise(k.db.collections.expenses), 0);
+    assert.equal(k.balanceOf(k.bob), 0);
+
+    const id = String(made._id);
+    await assert.rejects(() => confirmExpense(k.groupId, id, k.bob), /already confirmed/);
+    await assert.rejects(() => confirmExpense(k.groupId, id, k.carol), /Only a payer named/);
+
+    await confirmExpense(k.groupId, id, k.alice);
+    assert.equal(computeKittyPoolPaise(k.db.collections.expenses), 500000);
+    assert.equal(k.balanceOf(k.bob), 500000);
+    assert.equal(k.balanceOf(k.alice), -500000);
+  });
+
+  it('a top-up the holder rejects never counts', async (t) => {
+    const k = setup(t);
+    const made = await k.recordTopup(k.bob, 100);
+    await rejectExpense(k.groupId, String(made._id), k.alice, 'never got it');
+    assert.equal(computeKittyPoolPaise(k.db.collections.expenses), 0);
+    assert.equal(k.balanceOf(k.bob), 0);
+  });
+
+  it("the holder's own top-up counts at once, and changing a confirmed one asks again", async (t) => {
+    const k = setup(t);
+    const own = await k.recordTopup(k.alice, 100);
+    assert.equal(own.status, 'active');
+
+    const bobs = await k.topup(k.bob, 100);
+    const edited = await updateExpenseInGroup(
+      k.groupId,
+      String(bobs._id),
+      {
+        description: 'k',
+        amount: 900,
+        paid_by: k.bob,
+        split_details: [{ id: k.alice, share: 900 }],
+        version: bobs.version,
+      } as any,
+      k.bob
+    );
+    assert.equal(edited.status, 'pending');
+    assert.equal(computeKittyPoolPaise(k.db.collections.expenses), 10000);
+    assert.equal(k.balanceOf(k.bob), 0);
   });
 
   it('rule 4: refunds are capped by the server-side pool of ACTIVE expenses (409)', async (t) => {

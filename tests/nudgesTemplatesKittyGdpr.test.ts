@@ -859,6 +859,16 @@ describe('Nudges, recurring templates, kitty pool and GDPR', () => {
       );
       assert.equal(topup.status, 201);
       assert.equal(topup.json.kind, 'kitty_topup');
+      // Bob holds the kitty, so Alice's money counts once Bob confirms receiving it.
+      assert.equal(topup.json.status, 'pending');
+      const received = await signedFetch(
+        baseUrl,
+        'POST',
+        `/groups/${groupId}/expenses/${topup.json._id}/confirm`,
+        { personId: bobId, keyPair: bobKp },
+        {}
+      );
+      assert.equal(received.status, 200);
       assert.equal(topup.json.source, 'personal');
 
       const kittySpend = await signedFetch(

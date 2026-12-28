@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as wsMod from '@/ws/deviceAuthWs';
-import { addExpenseToGroup, getSettlements, getSettlementsWithKitty } from '@/services/expenses';
+import { addExpenseToGroup, getSettlements, getSettlementsWithKitty, confirmExpense } from '@/services/expenses';
 import { applyKittySetAside } from '@/services/ledger/kitty';
 import { computeGroupSimplifiedDebts } from '@/services/nudges';
 import { updateGroup } from '@/services/group/lifecycle';
@@ -108,7 +108,10 @@ describe('settle-up paths and kittyLog', () => {
     const { groupId, a, b, c } = setup(t);
     const add = (actor: string, d: any) =>
       addExpenseToGroup(groupId, { description: 'k', ...d } as any, { personId: actor });
-    for (const p of [b, c]) await add(p, { amount: 3000, paid_by: p, kind: 'kitty_topup', split_details: [{ id: a, share: 3000 }] });
+    for (const p of [b, c]) {
+      const topup = await add(p, { amount: 3000, paid_by: p, kind: 'kitty_topup', split_details: [{ id: a, share: 3000 }] });
+      await confirmExpense(groupId, String(topup._id), a);
+    }
     await add(a, { amount: 4500, paid_by: a, source: 'kitty', split_details: [a, b, c].map((id) => ({ id, share: 1500 })) });
 
     const edges = await computeGroupSimplifiedDebts(groupId);

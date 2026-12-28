@@ -13,6 +13,7 @@ import { assertKittyRules } from "./kitty";
 /**
  * Payers named on an expense other than the person writing it. Each of them must confirm before
  * the expense affects balances, so nobody can create a debt between two other people.
+ * A kitty top-up waits for the holder instead: nobody can claim money the holder never received.
  */
 const computePendingPayerIds = (payerIds: unknown[], requesterId: string | undefined): string[] => {
   const pending = new Set<string>();
@@ -141,8 +142,10 @@ export const addExpenseToGroup = async (
       session,
     });
 
-    // Naming someone else as payer creates a pending expense: no balance effect until confirmed.
-    const pendingPayerIds = computePendingPayerIds([effectivePaidBy], requesterId);
+    // Pending expenses have no balance effect until confirmed. assertKittyRules has checked that a
+    // top-up's only split is the holder.
+    const confirmer = kind === "kitty_topup" ? normalizedSplits[0].id : effectivePaidBy;
+    const pendingPayerIds = computePendingPayerIds([confirmer], requesterId);
     const status: ExpenseStatus = pendingPayerIds.length > 0 ? "pending" : "active";
 
     const now = new Date();
@@ -470,7 +473,9 @@ export const updateExpenseInGroup = async (
     // the expense (and an active one has its balance effect reversed in the same transaction).
     const oldStatus = readExpenseStatus(oldExpense);
     if (oldStatus === "active") await assertOldPartiesAreMembers(oldExpense, group.members, session);
-    const nextPendingPayerIds = computePendingPayerIds([nextPaidBy], verifiedPersonId);
+    const nextKind = kind ?? oldExpense.kind;
+    const confirmer = nextKind === "kitty_topup" ? normalizedSplits[0].id : nextPaidBy;
+    const nextPendingPayerIds = computePendingPayerIds([confirmer], verifiedPersonId);
     const nextStatus: ExpenseStatus = nextPendingPayerIds.length > 0 ? "pending" : "active";
 
     // Compute combined net balance delta (reverse old + apply new) in a single bulkWrite

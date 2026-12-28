@@ -302,7 +302,7 @@ export interface ExpenseConfirmPushPayload {
   kind: 'expense_confirm';
   groupId: string;
   title: 'Splitr';
-  body: 'Someone added an expense listing you as payer. Confirm it in Splitr';
+  body: 'Something is waiting for your confirmation in Splitr';
   url: string;
 }
 
@@ -315,7 +315,7 @@ export function buildExpenseConfirmPushPayload(groupId: string): ExpenseConfirmP
     kind: 'expense_confirm',
     groupId: cleanGroupId,
     title: 'Splitr',
-    body: 'Someone added an expense listing you as payer. Confirm it in Splitr',
+    body: 'Something is waiting for your confirmation in Splitr',
     url: `/?group=${cleanGroupId}`,
   };
 }
