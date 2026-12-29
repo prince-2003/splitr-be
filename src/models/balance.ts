@@ -20,6 +20,8 @@ export interface IBalance extends Document {
   deviceLinkKid?: string | null;
   /** Member who added this person to the group (informational); null on legacy rows. */
   invitedBy?: Types.ObjectId | null;
+  /** Bumped only to make concurrent transactions collide (see serializeOnBalance). */
+  lockSeq?: number;
 }
 
 const balanceSchema = new Schema<IBalance>({
@@ -34,6 +36,7 @@ const balanceSchema = new Schema<IBalance>({
     },
   },
   publicKeys: { type: [Schema.Types.Mixed], default: [] },
+  lockSeq: { type: Number },
   claimToken: { type: String, default: null },
   claimTokenExpiresAt: { type: Date, default: null },
   deviceLinkToken: { type: String, default: null },

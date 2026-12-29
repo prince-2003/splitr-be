@@ -4,6 +4,7 @@ import { fromPaise, MoneyFields, readPaise } from "@/utils/money";
 import { BadRequestError, ConflictError } from "@/utils/errors";
 import { planTransfers } from "@contract/index";
 import { idOf, readExpenseStatus } from "./shared";
+import { serializeOnBalance } from "./balances";
 
 /** The expense fields the kitty maths reads. */
 export type KittyExpense = MoneyFields & {
@@ -109,7 +110,7 @@ export const assertKittyRules = async (args: {
 
   if (kind === "kitty_refund") {
     // Overspending the pool is allowed (the holder fronting money is legit); refunds are capped.
-    // Concurrent refunds both write the holder's Balance doc, so the transaction retry re-checks.
+    await serializeOnBalance(args.groupId, holderId, args.session);
     const poolPaise = await loadKittyPoolPaise(args.groupId, args.session, args.excludeExpenseId);
     if (amountPaise > poolPaise) {
       const available = fromPaise(Math.max(poolPaise, 0)).toFixed(2);

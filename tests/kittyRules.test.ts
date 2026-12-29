@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as wsMod from '@/ws/deviceAuthWs';
+import { Balance } from '@/models/balance';
 import {
   addExpenseToGroup,
   computeKittyPoolPaise,
@@ -78,6 +79,22 @@ describe('server-enforced trip kitty rules', () => {
       split_details: [{ id: off.alice, share: 10 }],
     });
     assert.equal(std.status, 'active');
+  });
+
+  it('a refund that moves no balance still writes the holder row, so two at once collide', async (t) => {
+    const k = setup(t);
+    await k.topup(k.alice, 100);
+    const lock = t.mock.method(Balance, 'updateOne', async () => ({}));
+    await k.add(k.alice, {
+      amount: 100,
+      paid_by: k.alice,
+      kind: 'kitty_refund',
+      split_details: [{ id: k.alice, share: 100 }],
+    });
+    assert.deepEqual(lock.mock.calls[0].arguments.slice(0, 2), [
+      { group: k.groupId, person: k.alice },
+      { $inc: { lockSeq: 1 } },
+    ]);
   });
 
   it('rule 1: enabled kitty without a holder is rejected', async (t) => {

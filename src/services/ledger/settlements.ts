@@ -12,7 +12,7 @@ import { notifyQueryInvalidation, notifyTrustedQueryInvalidation, QueryInvalidat
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/utils/errors";
 import { PaginationQuery, PersistInTx, expensesLogger, idOf, findDeletedPersonIds, hasDepartedParty } from "./shared";
 import { applyKittySetAside, simplifyBalances, KittySetAside } from "./kitty";
-import { addDeltaPaise, applyBalanceDeltas, readNetPaise } from "./balances";
+import { addDeltaPaise, applyBalanceDeltas, readNetPaise, serializeOnBalance } from "./balances";
 import { assertDirectGroupAccepted } from "@/services/group/shared";
 
 /**
@@ -219,6 +219,7 @@ export const recordSettlement = async (
     if (creditorRecorded) {
       await applySettlementDeltas(groupId, fromPersonId, toPersonId, amountPaise, session);
     } else {
+      await serializeOnBalance(groupId, fromPersonId, session);
       const pendingPaise = await sumPendingPaise(groupId, fromPersonId, toPersonId, session);
       const capPaise = Math.min(Math.abs(fromNetPaise), toNetPaise);
       if (pendingPaise + amountPaise > capPaise) {

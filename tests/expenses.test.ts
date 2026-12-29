@@ -557,6 +557,8 @@ describe('services/expenses & controllers/expenses', () => {
     t.mock.method(IdempotencyRecord, 'updateOne', async () => ({}));
     t.mock.method(Settlement, 'find', () => createQueryMock([]));
 
+    const lock = t.mock.method(Balance, 'updateOne', async () => ({}));
+
     // Debtor-recorded → pending, balances untouched until the creditor confirms.
     const req = createMockReq({
       params: { groupId },
@@ -571,6 +573,11 @@ describe('services/expenses & controllers/expenses', () => {
     assert.equal(res.body.amount, 0.01);
     assert.equal(res.body.status, 'pending');
     assert.equal(bulkOps.length, 0);
+    // The pending total is capped, so simultaneous "I paid" requests must collide on a write.
+    assert.deepEqual(lock.mock.calls[0].arguments.slice(0, 2), [
+      { group: groupId, person: debtor },
+      { $inc: { lockSeq: 1 } },
+    ]);
 
     // Creditor-recorded ("payment received") → confirmed immediately and balances move.
     const creditorReq = createMockReq({
@@ -674,6 +681,7 @@ describe('services/expenses & controllers/expenses', () => {
     assert.deepEqual(events[0].actor, { personId: alice, kid: 'kid-alice' });
 
     // 3. Committed recordSettlement emits settlements, settlementsHistory, balances
+    t.mock.method(Balance, 'updateOne', async () => ({}));
     t.mock.method(Balance, 'findOne', (filter: any) =>
       createQueryMock(filter.person === bob ? { person: bob, amount: -5 } : { person: alice, amount: 5 })
     );

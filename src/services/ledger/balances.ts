@@ -69,6 +69,18 @@ export const addExpenseEffect = (
   }
 };
 
+/**
+ * A limit checked by reading other documents is not protected by the transaction alone: two
+ * requests can both pass it. Writing this person's balance row first makes one of them retry.
+ */
+export const serializeOnBalance = async (
+  groupId: string | mongoose.Types.ObjectId,
+  personId: string,
+  session: mongoose.ClientSession
+) => {
+  await Balance.updateOne({ group: groupId, person: personId }, { $inc: { lockSeq: 1 } }, { session });
+};
+
 export const readNetPaise = async (
   groupId: string,
   personId: string,
