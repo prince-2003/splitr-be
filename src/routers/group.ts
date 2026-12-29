@@ -1,4 +1,5 @@
 import {
+  acceptDirectGroupHandler,
   addMemberToGroupHandler,
   archiveGroupHandler,
   claimMemberTokenHandler,
@@ -6,6 +7,7 @@ import {
   createGroupHandler,
   createNudgeHandler,
   createTemplateHandler,
+  declineDirectGroupHandler,
   deleteTemplateHandler,
   ensureDirectGroupHandler,
   getGroupHandler,
@@ -72,6 +74,26 @@ groupRouter.post(
   validateBody(directGroupSchema),
   enforceIdempotency,
   ensureDirectGroupHandler
+);
+
+// Only the invited side of a pending direct ledger can respond; the creator implicitly
+// accepted by creating it. The client must have synced this group at least once first (it
+// always does, to render the pending screen), which is what registers their group-scoped key.
+groupRouter.post(
+  '/:groupId/direct/accept',
+  validateObjectIdParams('groupId'),
+  authenticateGroupDevice,
+  requireGroupMember,
+  enforceIdempotency,
+  acceptDirectGroupHandler
+);
+groupRouter.post(
+  '/:groupId/direct/decline',
+  validateObjectIdParams('groupId'),
+  authenticateGroupDevice,
+  requireGroupMember,
+  enforceIdempotency,
+  declineDirectGroupHandler
 );
 
 groupRouter.get(

@@ -6,6 +6,7 @@ import { newClaimTokenExpiry } from "@/utils/inviteExpiry";
 import { parsePublicKeyJwk } from "@/utils/deviceKeys";
 import { logger } from "@/utils/logger";
 import { isDeletedAccountEmail } from "@/utils/accountConstants";
+import { BadRequestError } from "@/utils/errors";
 import { notifyQueryInvalidation, QueryInvalidationActor } from "@/ws/deviceAuthWs";
 import type { Jwk } from "@/utils/crypto";
 import type { IGroup } from "@/models/group";
@@ -22,6 +23,8 @@ export type GroupView = Pick<IGroup, "name" | "category" | "directPairKey" | "ar
   owner?: unknown;
   members?: Member[];
   kittyHolder?: unknown;
+  directPendingAcceptBy?: unknown;
+  directDeclinedAt?: unknown;
   createdAt?: Date;
 };
 
@@ -64,6 +67,40 @@ export const stripMemberUpiIds = <T extends { members?: unknown[] }>(group: T): 
     : group.members,
 });
 
+/**
+ * A direct ledger someone created with an already-registered person is real but inert until they
+ * accept: the creator sees neither the pending person's real name nor their UPI id (only the
+ * pending person themselves, deciding whether to accept, sees the creator's real details).
+ */
+export const maskPendingDirectMember = <T extends { members?: unknown[] }>(
+  group: T,
+  pendingPersonId: unknown,
+  viewerId: string
+): T => {
+  const pendingIdStr = pendingPersonId ? String(pendingPersonId) : null;
+  if (!pendingIdStr || pendingIdStr === viewerId) return group;
+  return {
+    ...group,
+    members: Array.isArray(group.members)
+      ? group.members.map((m) => {
+          if (!m || typeof m !== "object" || String((m as { _id?: unknown })._id) !== pendingIdStr) return m;
+          const { upiId: _upi, name: _name, ...rest } = m as { upiId?: string | null; name?: string };
+          return { ...rest, name: "Pending invite" };
+        })
+      : group.members,
+  };
+};
+
+/** Nothing can be posted into a direct ledger the other side hasn't accepted (or has declined). */
+export const assertDirectGroupAccepted = (group: { directDeclinedAt?: unknown; directPendingAcceptBy?: unknown }): void => {
+  if (group.directDeclinedAt) {
+    throw new BadRequestError("This person declined to split expenses with you here.");
+  }
+  if (group.directPendingAcceptBy) {
+    throw new BadRequestError("Waiting for them to accept before you can do this.");
+  }
+};
+
 export const formatSafeGroup = (group: GroupView) => ({
   _id: group._id,
   name: group.name,
@@ -72,6 +109,8 @@ export const formatSafeGroup = (group: GroupView) => ({
   members: Array.isArray(group.members) ? group.members.map(formatSafeMember) : [],
   archivedAt: group.archivedAt ?? null,
   isDirect: Boolean(group.directPairKey),
+  directPendingAcceptBy: group.directPendingAcceptBy ? String(group.directPendingAcceptBy) : null,
+  directDeclinedAt: group.directDeclinedAt ? new Date(group.directDeclinedAt as string | number | Date).toISOString() : null,
   kittyEnabled: Boolean(group.kittyEnabled),
   kittyHolder: group.kittyHolder ?? null,
   kittyLog: (group.kittyLog ?? []).map((e) => ({

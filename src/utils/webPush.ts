@@ -306,6 +306,14 @@ export interface ExpenseConfirmPushPayload {
   url: string;
 }
 
+export interface DirectPendingPushPayload {
+  kind: 'direct_pending';
+  groupId: string;
+  title: 'Splitr';
+  body: 'Someone wants to split expenses with you in Splitr';
+  url: string;
+}
+
 /**
  * Privacy-safe push asking a named payer to confirm a pending expense (no amounts, names or PII).
  */
@@ -316,6 +324,18 @@ export function buildExpenseConfirmPushPayload(groupId: string): ExpenseConfirmP
     groupId: cleanGroupId,
     title: 'Splitr',
     body: 'Something is waiting for your confirmation in Splitr',
+    url: `/?group=${cleanGroupId}`,
+  };
+}
+
+/** Privacy-safe push telling the invited side of a new direct ledger that it's waiting on them. */
+export function buildDirectPendingPushPayload(groupId: string): DirectPendingPushPayload {
+  const cleanGroupId = String(groupId);
+  return {
+    kind: 'direct_pending',
+    groupId: cleanGroupId,
+    title: 'Splitr',
+    body: 'Someone wants to split expenses with you in Splitr',
     url: `/?group=${cleanGroupId}`,
   };
 }
@@ -588,6 +608,7 @@ export type PushKind =
   | 'settlement_pending'
   | 'expense_confirm'
   | 'expense_disputed'
+  | 'direct_pending'
   | NoticeKind
   | 'member_recovery_issued'
   | 'device_approval_request'
@@ -638,7 +659,7 @@ export function buildWebPushRequest(
 export async function sendPushToPerson(
   personId: string,
   payload: Pick<NudgePushPayload, 'groupId'> & {
-    kind?: 'nudge' | 'settlement_pending' | 'expense_confirm' | 'expense_disputed' | NoticeKind | 'member_recovery_issued';
+    kind?: 'nudge' | 'settlement_pending' | 'expense_confirm' | 'expense_disputed' | 'direct_pending' | NoticeKind | 'member_recovery_issued';
   }
 ): Promise<{ enabled: boolean; sent: number; pruned: number }> {
   // Always rebuild from a fixed template so callers can never leak amounts/PII into a push.
@@ -649,6 +670,8 @@ export async function sendPushToPerson(
         ? buildExpenseConfirmPushPayload(payload.groupId)
         : payload.kind === 'expense_disputed'
           ? buildExpenseDisputedPushPayload(payload.groupId)
+        : payload.kind === 'direct_pending'
+          ? buildDirectPendingPushPayload(payload.groupId)
         : payload.kind === 'member_recovery_issued'
           ? buildMemberRecoveryIssuedPushPayload(payload.groupId)
         : payload.kind && payload.kind !== 'nudge'

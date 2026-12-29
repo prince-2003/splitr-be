@@ -1,7 +1,9 @@
 import { Request, Response } from 'express';
 import {
+  acceptDirectGroup,
   archiveGroup,
   createGroup,
+  declineDirectGroup,
   ensureDirectGroup,
   addMember,
   joinGroup,
@@ -80,6 +82,32 @@ export const ensureDirectGroupHandler = async (req: Request, res: Response) => {
     const statusCode = result.created ? 201 : 200;
     await persistIdempotency(null, verifiedPersonId, res, statusCode, result);
     return res.status(statusCode).json(result);
+  } catch (error) {
+    return sendErrorResponse(res, error);
+  }
+};
+
+export const acceptDirectGroupHandler = async (req: Request, res: Response) => {
+  try {
+    const { groupId } = req.params;
+    const verifiedPersonId: string =
+      res.locals.auth?.personId ?? res.locals.verifiedPersonId;
+    const group = await acceptDirectGroup(groupId, verifiedPersonId);
+    await persistIdempotency(groupId, verifiedPersonId, res, 200, group);
+    return res.status(200).json(group);
+  } catch (error) {
+    return sendErrorResponse(res, error);
+  }
+};
+
+export const declineDirectGroupHandler = async (req: Request, res: Response) => {
+  try {
+    const { groupId } = req.params;
+    const verifiedPersonId: string =
+      res.locals.auth?.personId ?? res.locals.verifiedPersonId;
+    const group = await declineDirectGroup(groupId, verifiedPersonId);
+    await persistIdempotency(groupId, verifiedPersonId, res, 200, group);
+    return res.status(200).json(group);
   } catch (error) {
     return sendErrorResponse(res, error);
   }

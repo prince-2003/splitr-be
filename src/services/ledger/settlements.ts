@@ -13,6 +13,7 @@ import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@
 import { PaginationQuery, PersistInTx, expensesLogger, idOf, findDeletedPersonIds, hasDepartedParty } from "./shared";
 import { applyKittySetAside, simplifyBalances, KittySetAside } from "./kitty";
 import { addDeltaPaise, applyBalanceDeltas, readNetPaise } from "./balances";
+import { assertDirectGroupAccepted } from "@/services/group/shared";
 
 /**
  * The single settle-up computation: reads ALL balances, sets aside money still in the trip kitty,
@@ -180,6 +181,7 @@ export const recordSettlement = async (
     const group = await Group.findById(groupId).session(session);
     if (!group) throw new NotFoundError("Group not found.");
     if (group.archivedAt) throw new BadRequestError("This group is archived.");
+    assertDirectGroupAccepted(group);
 
     const memberIdsSet = new Set(group.members.map((id) => id.toString()));
     if (!memberIdsSet.has(fromPersonId) || !memberIdsSet.has(toPersonId)) {

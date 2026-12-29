@@ -502,10 +502,12 @@ describe('account creation and squatting', () => {
       assert.equal(won.json._id, personId);
       assert.equal(won.json.replacedDevices, true);
       assert.equal(won.json.upiId, null, 'a UPI ID set by the replaced devices is cleared');
+      assert.equal(won.json.name, 'Gil', "the real owner's own typed name replaces the squatter's");
       assert.ok(won.json.groups.some((g: any) => g.groupId === groupId));
 
       const p = h.db.collections.persons.find((x) => x._id === personId);
       assert.deepEqual(p.publicKeys.map((k: any) => k.kid), [ownerKp.kid]);
+      assert.equal(p.name, 'Gil');
       assert.ok(p.emailVerifiedAt instanceof Date);
       const bal = h.db.collections.balances.find((b) => b.group === groupId);
       assert.deepEqual(bal.publicKeys.map((k: any) => k.kid), [ownerKp.kid]);

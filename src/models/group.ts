@@ -20,6 +20,14 @@ export interface IGroup extends Document {
   directPairKey?: string;
   /** Set when a 1:1 ledger was converted into a normal group by adding a third person. */
   convertedFromDirectAt?: Date | null;
+  /**
+   * Set to the other party's id when a direct ledger was created with an already-registered
+   * person: nothing can be posted and their UPI id/name stay hidden from the creator until they
+   * accept. Null/absent (including every pre-existing direct group) means already accepted.
+   */
+  directPendingAcceptBy?: Types.ObjectId | null;
+  /** Set when the invited party declined; the ledger stays inert (same rules as pending). */
+  directDeclinedAt?: Date | null;
   archivedAt?: Date | null;
   archivedBy?: Types.ObjectId | null;
   kittyEnabled?: boolean;
@@ -83,6 +91,15 @@ const groupSchema = new Schema<IGroup>({
   },
   convertedFromDirectAt: {
     type: Date,
+  },
+  directPendingAcceptBy: {
+    type: Schema.Types.ObjectId,
+    ref: 'Person',
+    default: null,
+  },
+  directDeclinedAt: {
+    type: Date,
+    default: null,
   },
   archivedAt: {
     type: Date,

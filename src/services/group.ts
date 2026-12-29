@@ -7,7 +7,7 @@ import {
   transferOwnership,
   updateGroup,
 } from "./group/lifecycle";
-import { ensureDirectGroup } from "./group/directGroup";
+import { acceptDirectGroup, declineDirectGroup, ensureDirectGroup } from "./group/directGroup";
 import {
   addMember,
   claimMemberToken,
@@ -32,6 +32,8 @@ import {
 export {
   createGroup,
   ensureDirectGroup,
+  acceptDirectGroup,
+  declineDirectGroup,
   getGroupById,
   addMember,
   joinGroup,

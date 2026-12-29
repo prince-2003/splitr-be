@@ -13,6 +13,7 @@ import {
 } from '@/utils/errors';
 import { logger, serializeError } from '@/utils/logger';
 import { fromPaise } from '@/utils/money';
+import { assertDirectGroupAccepted } from '@/services/group/shared';
 import { buildNudgePushPayload, sendPushToPerson } from '@/utils/webPush';
 import {
   notifyTrustedQueryInvalidation,
@@ -65,6 +66,7 @@ export async function createNudge(
     if (group.archivedAt) {
       throw new BadRequestError('This group is archived.');
     }
+    assertDirectGroupAccepted(group);
 
     const isRecipientMember = group.members.some((m) => m.toString() === toPersonId);
     if (!isRecipientMember) {

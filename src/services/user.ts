@@ -466,6 +466,9 @@ export const signInWithEmailProof = async (
       { _id: plan.personId },
       {
         $set: {
+          // The owner proves their email for the first time right here: their own typed name
+          // replaces whatever name anyone else (an inviter, a contact entry) picked for them.
+          name,
           publicKeys: [entry],
           passkeys: [],
           recoveryCodes: [],

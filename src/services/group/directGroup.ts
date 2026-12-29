@@ -9,6 +9,7 @@ import { isDeletedAccountEmail } from "@/utils/accountConstants";
 import { capGroupKeys, MAX_DEVICES, matchesKid } from "@/utils/deviceKeys";
 import { BadRequestError, ForbiddenError, NotFoundError } from "@/utils/errors";
 import { serializeError } from "@/utils/logger";
+import { sendPushToPerson } from "@/utils/webPush";
 import { notifyQueryInvalidation } from "@/ws/deviceAuthWs";
 import {
   buildDeviceEntry,
@@ -16,11 +17,19 @@ import {
   formatSafeGroup,
   groupLogger,
   isDuplicateKeyError,
+  maskPendingDirectMember,
   personHasAccountCredentials,
 } from "./shared";
 import type { Jwk } from "@/utils/crypto";
 import type { KeyEntry } from "@/utils/deviceKeys";
 import type { MemberDoc } from "./shared";
+
+/**
+ * `directPairKey` has existed since this date: any 2-member group created on or after it was
+ * created under the current rules (deliberately direct, or deliberately not) and must never be
+ * silently re-adopted as a 1:1 ledger by the legacy-healing match below.
+ */
+const LEGACY_DIRECT_ADOPTION_CUTOFF = new Date("2026-12-06T00:00:00.000Z");
 
 export const resolveCallerDirectDeviceEntries = async (
   meId: string,
@@ -193,10 +202,13 @@ export async function ensureDirectGroup(
         { directPairKey: pairKey },
         {
           // Legacy 2-member ledgers created before directPairKey existed. A group that was
-          // converted from a 1:1 (someone was added) is a normal group and never re-adopted.
+          // converted from a 1:1 (someone was added) is a normal group and never re-adopted, and
+          // nor is any group created after the cutoff: those were made under the current rules,
+          // so a bare 2-person "default" group is exactly what its creator intended it to be.
           members: { $all: [meIdStr, friendIdStr], $size: 2 },
           category: "default",
           convertedFromDirectAt: { $exists: false },
+          createdAt: { $lt: LEGACY_DIRECT_ADOPTION_CUTOFF },
         },
       ],
     })
@@ -377,7 +389,7 @@ export async function ensureDirectGroup(
     });
 
     return {
-      group: formatSafeGroup(existing),
+      group: maskPendingDirectMember(formatSafeGroup(existing), existing.directPendingAcceptBy, meIdStr),
       groupSecret: existing.groupSecret,
       groupSecretExpiresAt: existing.groupSecretExpiresAt ?? null,
       claimToken: friendClaimToken,
@@ -394,6 +406,10 @@ export async function ensureDirectGroup(
   const friendClaimToken = issueFriendToken();
   const friendClaimTokenExpiresAt = friendClaimToken ? newClaimTokenExpiry() : null;
   const meClaimToken = meDeviceEntries.length > 0 ? null : generateToken();
+  // An already-registered friend has no claim step, so without this they'd be bound into a live
+  // ledger (full name, UPI id, real debts) by anyone who merely typed their email, never asked.
+  // Already sharing a group is its own proof they know each other: that stays instant, as today.
+  const directPendingAcceptBy = friendIsRegistered && !sharesGroup ? friendIdStr : null;
 
   try {
     const createdResult = await runInTransaction(async (session) => {
@@ -405,6 +421,7 @@ export async function ensureDirectGroup(
             members: [meIdStr, friendIdStr],
             owner: meIdStr,
             directPairKey: pairKey,
+            directPendingAcceptBy,
             groupSecretExpiresAt: newGroupInviteExpiry(),
           },
         ],
@@ -435,19 +452,22 @@ export async function ensureDirectGroup(
         { session }
       );
 
+      const rawGroup = formatSafeGroup({
+        _id: newGroup._id,
+        name: newGroup.name,
+        category: newGroup.category,
+        owner: newGroup.owner,
+        directPairKey: pairKey,
+        directPendingAcceptBy,
+        members: [
+          { _id: me._id ?? meIdStr, name: me.name, ...(me.upiId ? { upiId: me.upiId } : {}) },
+          { _id: friend._id ?? friendIdStr, name: friend.name, ...(friend.upiId ? { upiId: friend.upiId } : {}) },
+        ],
+        createdAt: newGroup.createdAt,
+      });
+
       return {
-        group: formatSafeGroup({
-          _id: newGroup._id,
-          name: newGroup.name,
-          category: newGroup.category,
-          owner: newGroup.owner,
-          directPairKey: pairKey,
-          members: [
-            { _id: me._id ?? meIdStr, name: me.name, ...(me.upiId ? { upiId: me.upiId } : {}) },
-            { _id: friend._id ?? friendIdStr, name: friend.name, ...(friend.upiId ? { upiId: friend.upiId } : {}) },
-          ],
-          createdAt: newGroup.createdAt,
-        }),
+        group: maskPendingDirectMember(rawGroup, directPendingAcceptBy, meIdStr),
         groupSecret: newGroup.groupSecret,
         groupSecretExpiresAt: newGroup.groupSecretExpiresAt ?? null,
         claimToken: friendClaimToken,
@@ -464,10 +484,21 @@ export async function ensureDirectGroup(
       ]
     );
 
+    if (directPendingAcceptBy) {
+      // Best-effort: the friend also learns about it from their own next groups list refresh.
+      void sendPushToPerson(friendIdStr, {
+        kind: "direct_pending",
+        groupId: createdResult.group._id?.toString() ?? "",
+      }).catch((err) => {
+        groupLogger.warn("group.direct.pending_push_failed", { error: serializeError(err) });
+      });
+    }
+
     groupLogger.info("group.direct.created", {
       groupId: createdResult.group._id?.toString(),
       meId: meIdStr,
       friendId: friendIdStr,
+      pending: Boolean(directPendingAcceptBy),
     });
 
     return createdResult;
@@ -485,4 +516,53 @@ export async function ensureDirectGroup(
     }
     throw err;
   }
+}
+
+const loadPendingDirectGroup = async (groupId: string, personId: string) => {
+  const group = await Group.findById(groupId)
+    .select("directPairKey directPendingAcceptBy directDeclinedAt members")
+    .lean();
+  if (!group || !group.directPairKey) {
+    throw new NotFoundError("Group not found.");
+  }
+  if (String(group.directPendingAcceptBy ?? "") !== personId) {
+    throw new ForbiddenError("Only the invited person can respond to this.");
+  }
+  if (group.directDeclinedAt) {
+    throw new BadRequestError("This was already declined.");
+  }
+  return group;
+};
+
+const notifyDirectResponse = (groupId: string, memberIds: string[]) => {
+  notifyQueryInvalidation(memberIds, [
+    ["group", groupId, "detail"],
+    ...memberIds.map((id) => ["user", id, "groups"]),
+  ]);
+};
+
+/** The invited person accepts: the ledger becomes fully visible and usable for both sides. */
+export async function acceptDirectGroup(groupId: string, personId: string) {
+  const group = await loadPendingDirectGroup(groupId, personId);
+  await Group.updateOne({ _id: group._id }, { $set: { directPendingAcceptBy: null } });
+  const memberIds = (group.members || []).map((m) => m.toString());
+  notifyDirectResponse(groupId, memberIds);
+  groupLogger.info("group.direct.accepted", { groupId, personId });
+  const fresh = await Group.findById(groupId)
+    .populate<{ members: MemberDoc[] }>("members", "name upiId email")
+    .lean();
+  return formatSafeGroup(fresh!);
+}
+
+/** The invited person declines: the ledger stays inert forever (same rule as still pending). */
+export async function declineDirectGroup(groupId: string, personId: string) {
+  const group = await loadPendingDirectGroup(groupId, personId);
+  await Group.updateOne({ _id: group._id }, { $set: { directDeclinedAt: new Date() } });
+  const memberIds = (group.members || []).map((m) => m.toString());
+  notifyDirectResponse(groupId, memberIds);
+  groupLogger.info("group.direct.declined", { groupId, personId });
+  const fresh = await Group.findById(groupId)
+    .populate<{ members: MemberDoc[] }>("members", "name upiId email")
+    .lean();
+  return formatSafeGroup(fresh!);
 }

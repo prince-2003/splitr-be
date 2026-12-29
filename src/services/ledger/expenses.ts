@@ -9,6 +9,7 @@ import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@
 import { EXPENSE_INVALIDATION_KEYS, ExpenseMutationInput, PaginationQuery, expensesLogger, formatExpenseRow, idOf, notifyPendingPayers, populateExpenseQuery, readExpenseStatus, PersistInTx, findDeletedPersonIds, hasDepartedParty, notifyAffected, notifyDisputedCreator } from "./shared";
 import { addExpenseEffect, applyBalanceDeltas } from "./balances";
 import { assertKittyRules } from "./kitty";
+import { assertDirectGroupAccepted } from "@/services/group/shared";
 
 /**
  * Payers named on an expense other than the person writing it. Each of them must confirm before
@@ -114,6 +115,7 @@ export const addExpenseToGroup = async (
     if (group.archivedAt) {
       throw new BadRequestError("This group is archived.");
     }
+    assertDirectGroupAccepted(group);
 
     const memberIdsSet = new Set(group.members.map((id) => id.toString()));
     const allInvolvedIds = [
