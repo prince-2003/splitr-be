@@ -1236,4 +1236,39 @@ describe('ws/deviceAuthWs', () => {
       await close();
     }
   });
+
+  it('an oversized frame closes only that socket, not the whole process', async () => {
+    const { port, close } = await startWsServer();
+    const processErrors: unknown[] = [];
+    const onUncaught = (err: unknown) => processErrors.push(err);
+    process.on('uncaughtException', onUncaught);
+
+    try {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      await new Promise<void>((r) => ws.once('open', () => r()));
+      const closedPromise = new Promise<number>((resolve) =>
+        ws.once('close', (code) => resolve(code))
+      );
+
+      // maxPayload is 64 * 1024; this frame exceeds it and used to throw an
+      // unhandled 'error' event, which has no listener and kills the process.
+      ws.send('x'.repeat(70 * 1024));
+
+      await closedPromise;
+
+      // The server itself must still be reachable for a fresh connection.
+      const afterWs = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      await new Promise<void>((resolve, reject) => {
+        afterWs.once('open', () => resolve());
+        afterWs.once('error', reject);
+      });
+      assert.equal(afterWs.readyState, WebSocket.OPEN);
+      afterWs.terminate();
+
+      assert.deepEqual(processErrors, []);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+      await close();
+    }
+  });
 });

@@ -187,6 +187,22 @@ export function initDeviceAuthWs(
       ws.isAlive = true;
     });
 
+    // ws emits 'error' on protocol faults (e.g. a frame over maxPayload); with no
+    // listener, Node throws and takes the whole process down. Just close this socket.
+    ws.on("error", (err) => {
+      runWithTraceContext({ connectionId: ws.connectionId, traceId: ws.traceId }, () => {
+        wsLogger.warn("ws.socket.error", {
+          ip: hashIp(ws.clientIp),
+          error: serializeError(err),
+        });
+      });
+      try {
+        ws.terminate();
+      } catch {
+        // already closing
+      }
+    });
+
     ws.on("message", (raw) => {
       void runWithTraceContext(
         {
